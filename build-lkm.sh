@@ -52,6 +52,22 @@ need() {
 mkdir -p "$WORK" "$OUT" "$DIST"
 
 # ---------------------------------------------------------------- toolchain ----
+# Ubuntu ships versioned llvm binaries; expose the unsuffixed names the kernel
+# build system expects.
+shim=$WORK/toolshim
+mkdir -p "$shim"
+for t in clang clang++ ld.lld llvm-strip llvm-readelf llvm-nm llvm-ar llvm-objcopy llvm-objdump; do
+  if ! command -v "$t" >/dev/null 2>&1; then
+    for v in -18 -19 -17 -20 -21 -22 ""; do
+      if command -v "$t$v" >/dev/null 2>&1; then
+        ln -sf "$(command -v "$t$v")" "$shim/$t"
+        break
+      fi
+    done
+  fi
+done
+export PATH="$shim:$PATH"
+
 if [ -n "${CLANG_BIN:-}" ]; then
   export PATH="$CLANG_BIN:$PATH"
 elif [ -n "${CLANG_URL:-}" ] && [ ! -x "$WORK/clang/bin/clang" ]; then
