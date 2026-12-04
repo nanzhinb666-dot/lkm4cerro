@@ -1,0 +1,174 @@
+name: Build cerro KernelSU LKM (phone single-folder)
+
+# Variant for the "all files at repo root" layout, so the repo can be created from a
+# phone: upload build-lkm.sh and cerro.config at the root, then move this file to
+# .github/workflows/build-lkm.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      kernel_repo:
+        description: Kernel git URL
+        required: false
+        default: https://github.com/nubia-sm8650-devs/android_kernel_nubia_sm8650.git
+        type: string
+      kernel_commit:
+        description: Full kernel commit
+        required: false
+        default: 4fa0c86423725e1ae3c862f811ddd78679a5553c
+        type: string
+      kernel_ref:
+        description: Label used for the release tag
+        required: false
+        default: cerro-6.1.173-168dd87a
+        type: string
+      localversion:
+        description: UTS_RELEASE suffix that must match the phone (uname -r)
+        required: false
+        default: "-@168dd87a"
+        type: string
+      config_file:
+        description: Kernel config path inside this repo
+        required: false
+        default: cerro.config
+        type: string
+      modules_repo:
+        description: External modules tree (only if touchpanel_notify symlink dangles)
+        required: false
+        default: ''
+        type: string
+      modules_commit:
+        description: External modules commit
+        required: false
+        default: ''
+        type: string
+      toolchain_url:
+        description: Optional Android clang tarball
+        required: false
+        default: ''
+        type: string
+      publish_release:
+        description: Publish the .ko as a GitHub release
+        required: false
+        default: true
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: lkm-${{ github.ref }}-${{ github.run_number }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: ${{ matrix.variant }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: kernelsu
+            repo: https://github.com/tiann/KernelSU.git
+            ref: main
+          - variant: kernelsu_next
+            repo: https://github.com/KernelSU-Next/KernelSU-Next.git
+            ref: dev
+          - variant: bakasu
+            repo: https://github.com/Baka-SU/BakaSU.git
+            ref: main
+          - variant: kowx712
+            repo: https://github.com/KOWX712/KernelSU.git
+            ref: master
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        run: |
+          set -euxo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential bc bison flex libssl-dev libelf-dev lz4 zstd cpio \
+            rsync python3 git curl xz-utils kmod openssl
+
+      - name: Free disk space
+        run: |
+          set -euxo pipefail
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android/sdk/ndk || true
+          df -h /
+
+      - name: Build ${{ matrix.variant }} LKM
+        env:
+          KERNEL_REPO: ${{ inputs.kernel_repo }}
+          KERNEL_COMMIT: ${{ inputs.kernel_commit }}
+          CONFIG_FILE: ${{ github.workspace }}/${{ inputs.config_file }}
+          MODULES_REPO: ${{ inputs.modules_repo }}
+          MODULES_COMMIT: ${{ inputs.modules_commit }}
+          LOCALVERSION_OVERRIDE: ${{ inputs.localversion }}
+          CLANG_URL: ${{ inputs.toolchain_url }}
+          VARIANT: ${{ matrix.variant }}
+          KSU_REPO: ${{ matrix.repo }}
+          KSU_REF: ${{ matrix.ref }}
+          WORK: ${{ runner.temp }}/work
+        run: bash ./build-lkm.sh
+
+      - name: Upload ${{ matrix.variant }} artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: lkm-${{ matrix.variant }}
+          path: ${{ runner.temp }}/work/dist
+          if-no-files-found: error
+          retention-days: 30
+
+  package:
+    name: Package successful modules
+    needs: build
+    if: "${{ always() && needs.build.result != 'cancelled' }}"
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: lkm-*
+          path: ${{ runner.temp }}/modules
+          merge-multiple: true
+
+      - name: Check what was produced
+        run: |
+          set -euo pipefail
+          ls -l "$RUNNER_TEMP/modules"
+          test -n "$(ls -A "$RUNNER_TEMP/modules"/*.ko 2>/dev/null || true)" || {
+            echo 'no module was produced'; exit 1; }
+
+      - name: Write release notes
+        env:
+          KERNEL_REPO: ${{ inputs.kernel_repo }}
+          KERNEL_COMMIT: ${{ inputs.kernel_commit }}
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/notes.md" <<EOF
+          cerro KernelSU LKM
+
+          - kernel: \`$KERNEL_REPO\`
+          - kernel commit: \`$KERNEL_COMMIT\`
+
+          Load exactly one .ko, with the Manager of the matching fork, on the kernel
+          built from the commit above.
+          EOF
+
+      - name: Upload combined artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: cerro-lkm
+          path: ${{ runner.temp }}/modules
+          if-no-files-found: error
+
+      - name: Publish release
+        if: "${{ inputs.publish_release }}"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.kernel_ref }}-${{ github.run_number }}
+          name: cerro KernelSU LKM ${{ inputs.kernel_ref }}-${{ github.run_number }}
+          body_path: ${{ runner.temp }}/notes.md
+          files: ${{ runner.temp }}/modules/*.ko
+          fail_on_unmatched_files: true
