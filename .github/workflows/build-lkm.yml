@@ -35,12 +35,12 @@ on:
       modules_repo:
         description: External modules tree (only if touchpanel_notify symlink dangles)
         required: false
-        default: ''
+        default: https://github.com/nubia-sm8650-devs/android_kernel_nubia_sm8650-modules.git
         type: string
       modules_commit:
         description: External modules commit
         required: false
-        default: ''
+        default: f35e4a54d3daeb8383d81c7e0c3a5c4d5ce5c96e
         type: string
       toolchain_url:
         description: Optional Android clang tarball
@@ -90,7 +90,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential bc bison flex libssl-dev libelf-dev lz4 zstd cpio \
-            rsync python3 git curl xz-utils kmod openssl
+            rsync python3 git curl xz-utils kmod openssl clang lld llvm
+          clang --version | head -n 1
 
       - name: Free disk space
         run: |
